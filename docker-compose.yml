@@ -299,6 +299,39 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # Without a healthcheck, upgrade.sh's health verify accepted core-api as
+    # soon as its container was running, so "All services healthy", and the
+    # auto-rollback behind it, said nothing about whether core-api served. The
+    # upgrade canary read memories 13-17 s after core-api was recreated and got
+    # 502 from the gateway on all five (caura-test-automation run 46646137723).
+    #
+    # /api/v1/health, the probe core-api provides for deploy gates and Cloud
+    # Run health checks: it answers 503 unless core-api reaches core-storage-api
+    # and (with REDIS_URL set, as here) redis, without which it serves nothing.
+    # Every core-api this file can run has it, with the 503: it is in OSS
+    # 78f86766, which built v2.11.16, the oldest image, and in every build since.
+    # Successful probes are not logged by core-api; failures are. python rather
+    # than curl: the image is python:3.12-slim and has none. Port 8000 is the
+    # image's EXPOSE and what the gateway proxies to. The
+    # urlopen timeout (14 s) is above core-api's own dependency-probe bound
+    # (PROBE_TIMEOUT_SECONDS, 12 s), so a slow dependency comes back as core-api's
+    # 503, and the check's timeout is above both. urlopen raises on 503.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=14)"]
+      interval: 15s
+      timeout: 15s
+      retries: 4
+      # After an upgrade on the canary's runners, core-api served about 13 s
+      # after its container started in one run and not yet at 17 s in another;
+      # this leaves a cold host room before failures count. That was the slim
+      # image. The embedder overlays (install.sh's default without an LLM key)
+      # inherit this check; their image is this one plus sentence-transformers,
+      # and core-api loads the model on the first embed, not at boot, and does
+      # not consult it here, so it answers as soon. start_period only decides
+      # when failures count: upgrade.sh rolls back when core-api is not stably
+      # healthy within HEALTH_TIMEOUT_S (180 s, --health-timeout), "starting"
+      # and "unhealthy" alike, and a later passing probe still makes it healthy.
+      start_period: 60s
     logging: *default-logging
 
   app-frontend:
