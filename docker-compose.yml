@@ -385,6 +385,26 @@ services:
     depends_on:
       platform-admin-api:
         condition: service_started
+    # upgrade.sh verifies this service (it is in SERVICES there), and a service
+    # with no healthcheck passes as soon as its container is running. The image
+    # is nginx on Alpine serving the static app export on port 3000 (enterprise
+    # frontend/Dockerfile, in every image this file can run). It has no python,
+    # so the check is BusyBox wget, which exits non-zero on an HTTP error status
+    # or no answer.
+    # "/" serves index.html for any route, so a 200 means nginx is up with the
+    # export in place.
+    #
+    # 127.0.0.1, not localhost: the image's nginx listens on IPv4 only, and
+    # BusyBox wget resolves localhost to ::1 and is refused, with no fallback
+    # (measured in nginx:1.31-alpine, the base the Dockerfile pins). wget's -T 5
+    # gives up before compose's 10 s timeout. Timings as for the platform
+    # services.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "5", "http://127.0.0.1:3000/"]
+      interval: 15s
+      timeout: 10s
+      retries: 4
+      start_period: 60s
     logging: *default-logging
 
   gateway:
