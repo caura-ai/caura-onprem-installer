@@ -80,18 +80,13 @@ def compose_services() -> Callable[..., dict[str, Any]]:
         env: dict[str, str] | None = None,
         cwd: Path = REPO_ROOT,
         required: bool = True,
+        files: tuple[str, ...] = ("docker-compose.yml",),
     ) -> dict[str, Any]:
+        """``files`` are layered in order, as install.sh layers its overlays."""
         base = _REQUIRED if required else {}
+        layers = [arg for f in files for arg in ("-f", f)]
         proc = subprocess.run(
-            [
-                "docker",
-                "compose",
-                "-f",
-                "docker-compose.yml",
-                "config",
-                "--format",
-                "json",
-            ],
+            ["docker", "compose", *layers, "config", "--format", "json"],
             capture_output=True,
             text=True,
             env={**_DOCKER_ENV, **base, **(env or {})},
