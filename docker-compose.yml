@@ -109,6 +109,27 @@ services:
     depends_on:
       platform-storage-api:
         condition: service_healthy
+    # upgrade.sh's health verify accepts a service with no healthcheck as soon
+    # as its container is running, which says nothing about whether it serves;
+    # core-api had the same gap, and it hid 502s right after an upgrade. The
+    # three platform services share common/health.py, which serves /healthz and
+    # /readyz at the root, unauthenticated, in every image this file can run
+    # (enterprise onprem-v2.11.16 to onprem-v2.14.0). /readyz, not /healthz:
+    # today it equals /healthz for auth and admin (no readiness check is
+    # registered), while audit's checks its event bus, and newer builds also
+    # check platform-storage (bounded at 2 s). Probing /readyz picks up any
+    # readiness check a service gains later.
+    #
+    # python rather than curl: the images are python:3.14-slim and have none.
+    # The port is each image's EXPOSE. Timings as for core-api: start_period
+    # only decides when failures count; upgrade.sh rolls back when a service is
+    # not stably healthy within HEALTH_TIMEOUT_S (180 s).
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8020/readyz', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 4
+      start_period: 60s
     logging: *default-logging
 
   platform-admin-api:
@@ -150,6 +171,14 @@ services:
         condition: service_started
       redis:
         condition: service_healthy
+    # See platform-auth-api's healthcheck. Its auth middleware exempts /healthz
+    # and /readyz.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/readyz', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 4
+      start_period: 60s
     logging: *default-logging
 
   platform-audit-api:
@@ -164,6 +193,16 @@ services:
     depends_on:
       platform-storage-api:
         condition: service_healthy
+    # See platform-auth-api's healthcheck. Here /readyz answers 503 until the
+    # event bus is up and healthy (and, in newer builds, platform-storage
+    # answers within 2 s). Port 8021 is the image's EXPOSE; compose publishes
+    # none for this service.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8021/readyz', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 4
+      start_period: 60s
     logging: *default-logging
 
   # OSS lifecycle scheduler (CAURA-655/656/657): fires periodic cron fanouts to
