@@ -68,7 +68,7 @@ cauractl support bundle --notes "recall 503 under load"
 | Endpoint | Purpose |
 |---|---|
 | `GET /healthz` (unauth) | Per-service liveness — used by compose healthchecks (core-api's uses `GET /api/v1/health`, which also checks core-storage-api and redis) |
-| `GET /readyz` (unauth) | Readiness — true once DB migrations have run |
+| `GET /readyz` (unauth) | Readiness — true once DB migrations have run; the platform-auth, -admin and -audit compose healthchecks probe it |
 | `GET /api/license/status` (auth) | License claims + severity; frontend banner polls this |
 
 ## Monitoring
