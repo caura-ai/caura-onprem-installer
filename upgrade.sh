@@ -119,6 +119,7 @@ SERVICES=(
   core-storage-api
   core-api
   core-operations
+  app-frontend
   gateway
 )
 
