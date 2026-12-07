@@ -1,0 +1,52 @@
+# Dependabot for the on-prem installer: one pull request a week.
+#
+# The three entries below share one multi-ecosystem group, so a week's updates arrive
+# as a single pull request, assigned to the person who reviews it. A release must be
+# 7 days old before it is proposed (cooldown), so one that is pulled in its first
+# week never reaches a pull request. Security updates skip the cooldown, but they
+# need Dependabot security updates turned on in the repository settings.
+#
+# Deliberately NOT covered:
+#   * The Compose files. They pin pgvector/pgvector:pg16, and the next tag up is a
+#     PostgreSQL major version: a customer's data directory does not survive that
+#     without a migration, so it must never arrive as a routine bump. The same files
+#     pin caddy and redis, which therefore stay manual bumps too.
+#   * core-api-embedder/Dockerfile. It builds FROM a build argument that points at
+#     Caura's own image, so there is no version to bump.
+#   * The tools the workflows install inline (ruff, mypy, pytest). Dependabot does
+#     not read version specs inside a workflow's run step.
+version: 2
+
+multi-ecosystem-groups:
+  weekly:
+    schedule:
+      interval: "weekly"
+    assignees: ["erni-a"]
+    commit-message:
+      prefix: "deps"
+
+updates:
+  # The actions the workflows pin by commit hash.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    patterns: ["*"]
+    multi-ecosystem-group: "weekly"
+    cooldown:
+      default-days: 7
+
+  # The gateway's base image (nginx/Dockerfile), which every customer builds.
+  - package-ecosystem: "docker"
+    directory: "/nginx"
+    patterns: ["*"]
+    multi-ecosystem-group: "weekly"
+    cooldown:
+      default-days: 7
+
+  # cauractl's runtime dependencies. There is no lock file, so an update here widens
+  # a version range in pyproject.toml.
+  - package-ecosystem: "pip"
+    directory: "/tools/cauractl"
+    patterns: ["*"]
+    multi-ecosystem-group: "weekly"
+    cooldown:
+      default-days: 7
