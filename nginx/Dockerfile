@@ -1,7 +1,7 @@
 # On-prem gateway image. Plain-HTTP reverse proxy over Docker DNS upstreams.
 # Customers terminate TLS in front (Caddy, Traefik, a cloud load balancer,
 # or their own cert) — see docs/TLS.md.
-FROM nginx:1.27-alpine
+FROM nginx:1.31-alpine
 
 # No package installs: the build must work offline, from the base image alone,
 # because an air-gapped host builds this image too. The entrypoint needs only
