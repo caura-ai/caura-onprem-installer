@@ -34,13 +34,29 @@ updates:
     cooldown:
       default-days: 7
 
-  # The gateway's base image (nginx/Dockerfile), which every customer builds.
+  # The gateway's image (nginx/Dockerfile), which every customer builds.
+  #
+  # A new nginx is ignored below: here it is a change made by hand, not a routine bump.
+  #   * The tag is also written in tests/test_airgap_gateway.py,
+  #     tests/test_upgrade_offline.py, docs/install-airgap.md, docs/troubleshooting.md
+  #     and tools/cauractl/README.md. Dependabot changes the Dockerfile alone, so its
+  #     pull request fails the tests: 22 of them in #106, for 1.27 to 1.31.
+  #   * No workflow builds the gateway, so green checks say nothing about a new base.
+  #   * An air-gapped host builds the gateway from the base its release tarball carries
+  #     and the docs name, so a new base ships with a release, on purpose.
+  # The tag is a two-part version with no digest, so a new minor or major is all
+  # Dependabot can propose for nginx, and with this rule the entry proposes nothing
+  # today. The entry stays so that any other image the Dockerfile gains is covered.
+  # To move nginx: change the six places together, and build the gateway on the new base.
   - package-ecosystem: "docker"
     directory: "/nginx"
     patterns: ["*"]
     multi-ecosystem-group: "weekly"
     cooldown:
       default-days: 7
+    ignore:
+      - dependency-name: "nginx"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   # cauractl's runtime dependencies. There is no lock file, so an update here widens
   # a version range in pyproject.toml.
