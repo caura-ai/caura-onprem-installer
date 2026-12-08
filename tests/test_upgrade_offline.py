@@ -45,11 +45,14 @@ SERVICES = [
     "core-operations",
 ]
 UPSTREAM = ["pgvector/pgvector:pg16", "redis:7-alpine"]
-GATEWAY_BASE = "nginx:1.27-alpine"
+GATEWAY_BASE = "nginx:1.31-alpine"
 # Marks the install's own compose file, so a refresh or a restore shows.
 AUGUST = "# from the August bundle"
-# A Dockerfile from before the gateway build worked offline.
-OLD_DOCKERFILE = "FROM nginx:1.27-alpine\nRUN apk add --no-cache gettext\n"
+# A Dockerfile from before the gateway build worked offline, and the base it names.
+# A recorded rollback restores that Dockerfile, and then needs that base, not
+# GATEWAY_BASE.
+OLD_GATEWAY_BASE = "nginx:1.27-alpine"
+OLD_DOCKERFILE = f"FROM {OLD_GATEWAY_BASE}\nRUN apk add --no-cache gettext\n"
 
 _FAKE_DOCKER = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE/calls"
@@ -683,7 +686,7 @@ def test_recorded_rollback_restores_broker_compose_for_unlabeled_old_images(
     proc, state = upgrade(
         *args, network=not offline, audit_capability=False,
         symlink_env=symlink_env,
-        loaded=[*_release(target), *UPSTREAM, GATEWAY_BASE, "rabbitmq:3-management-alpine"],
+        loaded=[*_release(target), *UPSTREAM, OLD_GATEWAY_BASE, "rabbitmq:3-management-alpine"],
     )
     assert proc.returncode == 0, proc.stderr
     assert state["env"]["CAURA_VERSION"] == target

@@ -52,6 +52,22 @@ uppercase environment variables. Direct TLS fresh installs write 10/20; HTTP-onl
 deployment reruns default to 100/200. See [auth rate limiting
 and proxy caveats](security.md#auth-request-rate-limiting).
 
+## Gateway base image upgrade notice
+
+The gateway's base image moved from `nginx:1.27-alpine` to
+`nginx:1.31-alpine`. A bundle whose `nginx/Dockerfile` starts from the new
+one rebuilds the gateway on it during the upgrade.
+
+- **Connected upgrade:** nothing to do. The rebuild pulls the new base.
+- **Air-gap upgrade:** the release tarball carries the new base, and
+  `airgap-load.sh` loads it with the other images. `upgrade.sh --offline`
+  checks that it is loaded and stops before anything restarts if it is not.
+- **Rollback:** keep `nginx:1.27-alpine` on the host until you are sure you
+  will not go back. Going back to a recorded earlier version restores that
+  version's `nginx/Dockerfile`, and offline it stops if that base is no
+  longer loaded. `docker image prune` leaves the image in place;
+  `docker image prune -a` and `docker rmi` do not.
+
 ## Supported upgrade path
 
 **Sequential minor versions only.** v1.0.x → v1.1.x, then v1.1.x → v1.2.x.
