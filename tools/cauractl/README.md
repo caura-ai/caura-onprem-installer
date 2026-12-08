@@ -33,8 +33,8 @@ reasons, none of which a change in this repo can alter:
   `nginx:alpine`. It has no Python interpreter, so installing a Python CLI there
   means adding a runtime nothing else in the image uses.
 - Neither on-prem repo builds an image that installs it either: `nginx/` is
-  `nginx:1.27-alpine` plus `gettext`, and `core-api-embedder/` layers
-  sentence-transformers onto the core-api image.
+  `nginx:1.31-alpine` plus the gateway's templates, and `core-api-embedder/`
+  layers sentence-transformers onto the core-api image.
 
 Whether an image *should* carry the CLI is an open question for whoever owns
 those recipes; it is not answerable from here. Until it is answered, the host

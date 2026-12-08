@@ -33,7 +33,8 @@ redis:7-alpine. Run airgap-load.sh first.
 ```
 
 **Root cause**: `--offline` assumes you've run `airgap-load.sh`; you
-haven't or it failed. If the missing image is `nginx:1.27-alpine`, it is
+haven't or it failed. If the missing image is `nginx:1.31-alpine`
+(`nginx:1.27-alpine` with an older bundle), it is
 the gateway's base, which tarballs up to v2.13.0 do not carry: see
 [the gateway's base image](install-airgap.md#the-gateways-base-image).
 
@@ -51,7 +52,7 @@ docker images | grep -E '^pgvector|^redis|^nginx'
 **Symptoms**:
 ```
 < HTTP/1.1 502 Bad Gateway
-< server: nginx/1.27.5
+< server: nginx/1.31.8
 ```
 
 Gateway logs show `connect() failed (111: Connection refused)` or

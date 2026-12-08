@@ -36,7 +36,7 @@ DOCKERFILE = REPO_ROOT / "nginx/Dockerfile"
 # The namespace older compose files resolve, and so the one older tarballs
 # loaded the gateway under next to caura-onprem.
 OLD_NS = "memclaw-onprem"  # legacy-name-ok: the namespace tarballs up to v2.13.0 loaded the gateway under, which these tests remove
-BASE = "nginx:1.27-alpine"
+BASE = "nginx:1.31-alpine"
 
 
 def _function(rel: str, name: str) -> str:
@@ -98,14 +98,14 @@ def test_every_script_reads_the_base_the_same_way(rel: str):
     [
         (None, [BASE]),
         (
-            "FROM --platform=linux/amd64 nginx:1.31-alpine AS base\nRUN true\nFROM base\n",
-            ["nginx:1.31-alpine"],
+            "FROM --platform=linux/amd64 nginx:1.27-alpine AS base\nRUN true\nFROM base\n",
+            ["nginx:1.27-alpine"],
         ),
         (
-            "from alpine:3.20 as build\nFROM nginx:1.27-alpine\nCOPY --from=build /x /y\n",
+            f"from alpine:3.20 as build\nFROM {BASE}\nCOPY --from=build /x /y\n",
             ["alpine:3.20", BASE],
         ),
-        ("FROM scratch AS empty\nFROM nginx:1.27-alpine\n", [BASE]),
+        (f"FROM scratch AS empty\nFROM {BASE}\n", [BASE]),
     ],
     ids=["the-real-one", "flag-and-stage-alias", "two-bases", "scratch"],
 )

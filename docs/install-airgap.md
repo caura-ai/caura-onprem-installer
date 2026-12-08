@@ -108,14 +108,19 @@ It loads without checking and prints a warning saying so.
 
 The gateway is the one image the VM builds itself, from the bundle's
 `nginx/`, and the build needs the image `nginx/Dockerfile` starts from
-(`FROM nginx:1.27-alpine`). Tarballs from the release after v2.13.0
+(`FROM nginx:1.31-alpine`). Tarballs from the release after v2.13.0
 carry it. With an older tarball, `airgap-load.sh` warns that it is
-missing; bring it over from a machine with internet access:
+missing; bring it over from a machine with internet access. An older
+bundle names `nginx:1.27-alpine` instead: set `BASE` below to the image
+the warning prints, which is the one your bundle's `nginx/Dockerfile`
+names.
 
 ```bash
-# On the connected machine
-docker pull --platform linux/amd64 nginx:1.27-alpine
-docker save nginx:1.27-alpine | gzip > gateway-base.tar.gz
+# On the connected machine. BASE must match the FROM line of your
+# bundle's nginx/Dockerfile.
+BASE=nginx:1.31-alpine
+docker pull --platform linux/amd64 "$BASE"
+docker save "$BASE" | gzip > gateway-base.tar.gz
 
 # On the VM, after copying the file across
 gunzip -c gateway-base.tar.gz | docker load
