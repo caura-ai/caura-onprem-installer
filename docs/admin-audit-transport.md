@@ -2,13 +2,11 @@
 
 The broker-free installer requires an admin image labeled
 `ai.caura.admin-audit-transport=storage-http-inprocess-v1`. This capability marks
-the direct storage audit implementation. No minimum version is guessed before
-the first compatible release is tagged. Supply the version of a release carrying
-this capability with `install.sh --version <version>` or
-`upgrade.sh --to <version>`; older pinned versions are refused, including the
-installer's historical default. A run without an explicit version fails before
-any image pull with instructions to supply a compatible release. Obtain that
-paired release from Caura.
+the direct storage audit implementation. The check reads the label, never a
+guessed minimum version. Releases from `v2.14.0` carry it, and the installer's
+built-in default (`v2.15.0`) is one of them. To pin another release, pass
+`install.sh --version <version>` or `upgrade.sh --to <version>`; older pinned
+versions are refused. Obtain a paired release from Caura.
 
 Install checks the target admin image before writing install files. Upgrade
 checks it before the database backup, compose refresh, or version update.
