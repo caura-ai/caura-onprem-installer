@@ -25,24 +25,6 @@ def test_both_scripts_share_the_same_image_capability_preflight():
     assert _preflight("install.sh") == _preflight("upgrade.sh")
 
 
-@pytest.mark.parametrize("defaulted", [False, True])
-def test_historical_default_is_refused_with_version_guidance_before_pulling(defaulted):
-    source = (REPO_ROOT / "install.sh").read_text()
-    start = source.index("_require_explicit_audit_version() {\n")
-    stop = source.index("\n}\n", start) + 3
-    proc = subprocess.run(
-        ["bash", "-c", '\n'.join([
-            'die() { echo "$1" >&2; exit "${2:-1}"; }', source[start:stop],
-            f'_require_explicit_audit_version {str(defaulted).lower()}',
-        ])],
-        capture_output=True, text=True, check=False,
-    )
-    assert proc.returncode == (2 if defaulted else 0)
-    if defaulted:
-        assert "Pass --version" in proc.stderr
-        assert "No image has been pulled" in proc.stderr
-
-
 def test_preflight_image_names_match_the_rendered_compose_contract(
     compose_services, compose_required_env
 ):

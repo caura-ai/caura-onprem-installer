@@ -17,12 +17,12 @@ license file issued by Caura.
 
 ## Quickstart (connected VM)
 
-Set `CAURA_RELEASE_VERSION` to a published compatible service release; see
-[admin audit transport](docs/admin-audit-transport.md). An omitted version
-fails early because the historical default predates direct audit writes.
+The installer defaults to a pinned compatible release (`v2.15.0`). To pin
+another compatible service release, add `--version <release>`; see
+[admin audit transport](docs/admin-audit-transport.md).
 
 ```bash
-curl -sL https://onprem.caura.ai/install.sh | bash -s -- --version "$CAURA_RELEASE_VERSION"
+curl -sL https://onprem.caura.ai/install.sh | bash
 ```
 
 The installer stands up the stack with sane defaults, then prints the URL

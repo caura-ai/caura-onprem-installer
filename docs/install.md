@@ -31,13 +31,13 @@ installs see `install-airgap.md`.
 ## Version pinning
 
 `CAURA_VERSION` in `.env` controls which image tag every service runs.
-Supply `--version <compatible-release>` explicitly (or a compatible config
-version). The historical built-in `v2.13.0` default predates direct audit writes
-and is refused before any pull or file changes. See
-[compatible images](admin-audit-transport.md). For supported service images,
-keep it pinned to a release tag rather than `latest` so the deployment is
-reproducible and every service runs the same version. Bump it deliberately
-when upgrading (see `upgrade.md`).
+The installer pins it to a specific release (`v2.15.0`) by default; pass
+`--version <compatible-release>` (or set a config version) to pin another.
+Whatever the version, the installer checks the target images'
+[capabilities](admin-audit-transport.md) and refuses an incompatible release
+before any file changes. Keep it pinned to a release tag rather than `latest`
+so the deployment is reproducible and every service runs the same version.
+Bump it deliberately when upgrading (see `upgrade.md`).
 
 ## Embedding provider
 

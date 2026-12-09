@@ -159,12 +159,9 @@ check_offline_images() {
   [ -z "$missing" ] || die "--offline: upstream base images missing:${missing}. Run airgap-load.sh first. Tarballs up to v2.13.0 do not carry the gateway's base image; docs/install-airgap.md says how to bring it." 3
 }
 
-_require_explicit_audit_version() {
-  [ "$1" != "true" ] || die "The historical built-in default v2.13.0 predates direct admin audit persistence. Pass --version <release carrying ai.caura.admin-audit-transport=storage-http-inprocess-v1>, or set a compatible version in the config. No image has been pulled and no install file changed. See docs/admin-audit-transport.md." 2
-}
-
-# Image capability, rather than a guessed minimum version: the first compatible
-# release is not tagged yet. Never bypass this for an old tag or mutable latest.
+# Image capability, rather than a guessed minimum version. It also guards the
+# built-in default: a default that lost the label would stop here, before any
+# install file is written. Never bypass this for an old tag or mutable latest.
 _check_admin_audit_transport() {
   local version="$1" offline="$2" fetch="${3:-true}" image capability
   if [ "$offline" = "true" ]; then
@@ -393,9 +390,7 @@ fi
 # pattern applied to the rest.
 _EMBEDDING_PROVIDER_CHOSEN="$EMBEDDING_PROVIDER"   # before the default lands
 CAURA_HOME="${CAURA_HOME:-/opt/memclaw}"  # legacy-name-floor: floor, and the install root default
-_audit_version_defaulted="false"
-[ -n "$CAURA_VERSION" ] || _audit_version_defaulted="true"
-CAURA_VERSION="${CAURA_VERSION:-v2.13.0}"
+CAURA_VERSION="${CAURA_VERSION:-v2.15.0}"
 OFFLINE="${OFFLINE:-false}"
 SKIP_ADMIN="${SKIP_ADMIN:-false}"
 EMAIL_PROVIDER="${EMAIL_PROVIDER:-log}"
@@ -429,7 +424,6 @@ export AUTH_RATE_LIMIT_RPS AUTH_RATE_LIMIT_BURST
 
 # ── Preflight ──────────────────────────────────────────────────────────────
 log "Preflight checks"
-_require_explicit_audit_version "$_audit_version_defaulted"
 command -v docker >/dev/null || die "Docker ≥ 24 required (not found on PATH)" 1
 
 # CLI on PATH isn't enough — we need to actually reach dockerd. When the user
