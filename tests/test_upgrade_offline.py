@@ -160,7 +160,7 @@ def upgrade(tmp_path: Path, compose_services, compose_required_env) -> Run:
     env_lines = {
         k: v
         for k, v in compose_required_env.items()
-        if k not in ("GATEWAY_SHARED_SECRET", "CORE_STORAGE_SHARED_SECRET")
+        if k not in ("GATEWAY_SHARED_SECRET", "CORE_STORAGE_SHARED_SECRET", "TOTP_STORAGE_TOKEN")
     }
     env_lines["CAURA_VERSION"] = FROM
 
@@ -295,6 +295,8 @@ def test_the_upgrade_brings_the_bundle_and_the_secrets_the_release_needs(
     # Without these core-api refuses to start, and an August .env has neither.
     assert r["env"].get("CORE_STORAGE_SHARED_SECRET")
     assert r["env"].get("GATEWAY_SHARED_SECRET")
+    # Without this no one can sign in with a password, and no .env before it has it.
+    assert len(r["env"].get("TOTP_STORAGE_TOKEN", "")) >= 32
 
 
 @pytest.mark.parametrize("offline", [False, True], ids=["connected", "offline"])

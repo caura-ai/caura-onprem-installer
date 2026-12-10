@@ -54,6 +54,11 @@ services:
       # because install.sh writes it blank by default and the service rejects
       # a blank boolean.
       POSTGRES_REQUIRE_SSL: "${POSTGRES_REQUIRE_SSL:-false}"
+      # Auth-only caller proof for storage's audited auth routes (sign-in,
+      # failed attempts, logout, password change and recovery, sign-up, TOTP);
+      # must equal platform-auth-api's. Without it storage refuses them all, and
+      # every password sign-in answers 503 sign_in_audit_unavailable.
+      TOTP_STORAGE_TOKEN: "${TOTP_STORAGE_TOKEN:?install.sh or upgrade.sh generates this}"
       LOG_FORMAT_JSON: "true"
       LOG_FILE: /var/log/memclaw/platform-storage-api/platform-storage-api.log
     volumes:
@@ -75,6 +80,8 @@ services:
     environment:
       PLATFORM_STORAGE_API_URL: http://platform-storage-api:8003
       JWT_SECRET: "${JWT_SECRET:?set JWT_SECRET in .env (32+ chars)}"
+      # Sent to platform-storage-api as X-TOTP-Storage-Token; see its entry above.
+      TOTP_STORAGE_TOKEN: "${TOTP_STORAGE_TOKEN:?install.sh or upgrade.sh generates this}"
       LICENSE_FILE: /etc/memclaw/license.key
       SETUP_TOKEN_FILE: /run/caura/setup-token
       EMAIL_PROVIDER: "${EMAIL_PROVIDER:-log}"
