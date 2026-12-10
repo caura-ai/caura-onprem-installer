@@ -731,6 +731,20 @@ if [ -z "$(_env_key CORE_STORAGE_SHARED_SECRET)" ]; then
   log "Generated CORE_STORAGE_SHARED_SECRET (required by core-api from backend-2.46.0)."
 fi
 
+# TOTP_STORAGE_TOKEN: platform-auth-api's caller proof to platform-storage-api
+# (X-TOTP-Storage-Token). From the first release after v2.14.0 every password
+# sign-in is recorded through a route that requires it, so an install without it
+# answers 503 to every login. Nothing on-prem set it before, so every existing
+# .env lacks it. Same backfill rationale as GATEWAY_SHARED_SECRET above.
+if [ -z "$(_env_key TOTP_STORAGE_TOKEN)" ]; then
+  _totp_token=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  if ! _rewrite_env_key TOTP_STORAGE_TOKEN "$_totp_token"; then
+    echo "TOTP_STORAGE_TOKEN=${_totp_token}" >> .env
+  fi
+  unset _totp_token
+  log "Generated TOTP_STORAGE_TOKEN (required for password sign-in after v2.14.0)."
+fi
+
 # ── Host setup proof for compatible forward upgrades ──────────────────────
 _setup_proof_pending=false
 if [ "$RECORDED_ROLLBACK" != "true" ] && grep -q 'SETUP_TOKEN_FILE:' docker-compose.yml; then

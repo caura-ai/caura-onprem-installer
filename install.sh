@@ -578,6 +578,14 @@ GATEWAY_SHARED_SECRET="${GATEWAY_SHARED_SECRET:-}"
 CORE_STORAGE_SHARED_SECRET="${CORE_STORAGE_SHARED_SECRET:-}"
 [ -n "${CORE_STORAGE_SHARED_SECRET:-}" ] || CORE_STORAGE_SHARED_SECRET=$(random_hex 32)
 
+# Auth-only caller proof for the platform-auth-api -> platform-storage-api hop
+# (X-TOTP-Storage-Token). Storage refuses its audited auth routes without it
+# (sign-in, failed attempts, logout, password change and recovery, sign-up,
+# TOTP), so from the first release after v2.14.0 no one can sign in with a
+# password. 32+ chars required; 64 hex chars generated.
+TOTP_STORAGE_TOKEN="${TOTP_STORAGE_TOKEN:-}"
+[ -n "${TOTP_STORAGE_TOKEN:-}" ] || TOTP_STORAGE_TOKEN=$(random_hex 32)
+
 OPENAI_API_KEY=$(read_file "$OPENAI_API_KEY_FILE" || true)
 
 # Auto-flip the default EMBEDDING_PROVIDER=local to "openai" when the
@@ -906,6 +914,7 @@ POSTGRES_REQUIRE_SSL=${POSTGRES_REQUIRE_SSL}
 SETTINGS_ENCRYPTION_KEY=${SETTINGS_ENCRYPTION_KEY}
 GATEWAY_SHARED_SECRET=${GATEWAY_SHARED_SECRET}
 CORE_STORAGE_SHARED_SECRET=${CORE_STORAGE_SHARED_SECRET}
+TOTP_STORAGE_TOKEN=${TOTP_STORAGE_TOKEN}
 EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER}
 OPENAI_API_KEY=${OPENAI_API_KEY}
 EMAIL_PROVIDER=${EMAIL_PROVIDER}

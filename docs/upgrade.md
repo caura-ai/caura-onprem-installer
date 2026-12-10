@@ -181,7 +181,9 @@ older one, see [the gateway's base image](install-airgap.md#the-gateways-base-im
 Do not upgrade by loading the tarball and running `docker compose up -d`, as
 this page used to say. That keeps the old compose files and `.env`. An install
 from a bundle older than September 2026 has no `CORE_STORAGE_SHARED_SECRET`,
-and the core-api in v2.13.0 refuses to start without it.
+and the core-api in v2.13.0 refuses to start without it. None from before
+December 2026 has `TOTP_STORAGE_TOKEN`, and from the release after v2.14.0 no
+one can sign in with a password without it.
 
 The old images stay on disk, and a rollback needs them. Once you've verified
 the new version, clean them up:
@@ -241,7 +243,9 @@ with `--offline`. The routes here download.
 nor an upgrade puts one there or updates it. So fetch it (the `curl` line)
 before each run this way or the CLI's below, not just the first time: an old
 copy runs old upgrade logic. One saved before September 2026, for example, does
-not add the `CORE_STORAGE_SHARED_SECRET` that v2.13.0 needs.
+not add the `CORE_STORAGE_SHARED_SECRET` that v2.13.0 needs, and one saved
+before December 2026 does not add the `TOTP_STORAGE_TOKEN` that password sign-in
+needs from the release after v2.14.0.
 
 ```bash
 cd /opt/memclaw

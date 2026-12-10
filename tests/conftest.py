@@ -32,6 +32,7 @@ _REQUIRED = {
     "CORE_ADMIN_API_KEY": "z",
     "SETTINGS_ENCRYPTION_KEY": "k",
     "CORE_STORAGE_SHARED_SECRET": "s",
+    "TOTP_STORAGE_TOKEN": "t",
 }
 
 
