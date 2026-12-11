@@ -94,12 +94,14 @@ curl -fsSL https://onprem.caura.ai/upgrade.sh | sudo bash -s -- --to v1.1.0
 `upgrade.sh` takes a database snapshot first (`--no-backup` skips it), records
 the version it is leaving so a rollback is one command, refreshes the bundle,
 pulls the images, rebuilds the gateway and waits for health checks, rolling
-back on its own if they fail. That rollback stops the stack, restores the
-snapshot into the database (the new version will have migrated it, and the old
-one will not run on it) and starts the old version; anything written after the
-snapshot is gone. With `--no-backup`, or an external database, which the
-snapshot does not cover, it restores nothing and says so. `--dry-run` shows the
-plan without changing anything.
+back on its own if they fail. That rollback stops the stack and, if the new
+version migrated the database, renames it aside and restores the snapshot in
+its place, because the old version will not run on a migrated database. What
+was written after the snapshot stays in the renamed database, which the
+rollback names; drop it once you no longer need it. If nothing migrated the
+database, it is left as it is. With `--no-backup`, or an external database,
+which the snapshot does not cover, it restores nothing and says so.
+`--dry-run` shows the plan without changing anything.
 
 ### Manual alternative
 

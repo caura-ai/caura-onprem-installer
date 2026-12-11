@@ -86,9 +86,29 @@ case "${1:-}" in
   exec)
     case "$*" in
       *pg_restore*) cat >"$FAKE/restored"; [ "${FAKE_RESTORE_FAIL:-no}" != yes ] || exit 1 ;;
+      *pg_isready*) [ "${FAKE_PG_DOWN:-no}" != yes ] || exit 2 ;;
+      *psql*)
+        sql=$(cat)
+        case "$sql" in
+          *alembic_version*)
+            # The first read is the snapshot's; later ones see the migration.
+            printf x >>"$FAKE/marks"
+            if [ "$(wc -c <"$FAKE/marks")" -gt 1 ] && [ "${FAKE_SCHEMA_MOVED:-yes}" = yes ]; then
+              echo 'public.alembic_version|082'
+            else
+              echo 'public.alembic_version|061'
+            fi ;;
+          *RENAME*) printf '%s' "$sql" >"$FAKE/renamed"; [ "${FAKE_RENAME_FAIL:-no}" != yes ] || exit 3 ;;
+        esac ;;
       *) printf 'dump' ;;
     esac ;;
   stop) [ "${FAKE_STOP_FAIL:-no}" != yes ] || exit 1 ;;
+  up)
+    # FAKE_UP_FAIL fails the upgrade's own `up -d`, not the rollback's.
+    case "$*" in
+      *postgres*) ;;
+      *) [ "${FAKE_UP_FAIL:-no}" != yes ] || [ "$(grep -c ' up -d$' "$FAKE/calls")" -gt 1 ] || exit 1 ;;
+    esac ;;
   pull) [ "${FAKE_PULL:-}" = ok ] || exit 1 ;;
   ps) printf '{"State":"running","Health":"%s"}\n' "${FAKE_HEALTH:-healthy}" ;;
 esac
@@ -201,6 +221,10 @@ def upgrade(tmp_path: Path, compose_services, compose_required_env) -> Run:
         symlink_env: bool = False,
         stop_failure: bool = False,
         restore_failure: bool = False,
+        rename_failure: bool = False,
+        postgres_down: bool = False,
+        schema_moved: bool = True,
+        up_failure: bool = False,
     ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
         if existing_auth_limiter:
             # Pre-refresh snapshot must recognize a limiter already in use.
@@ -221,7 +245,7 @@ def upgrade(tmp_path: Path, compose_services, compose_required_env) -> Run:
         (fake / "loaded").write_text(
             "".join(f"{i}\n" for i in (loaded or [])), encoding="utf-8"
         )
-        for log in ("calls", "curl", "restored"):
+        for log in ("calls", "curl", "restored", "renamed", "marks"):
             (fake / log).write_text("", encoding="utf-8")
         script = str(REPO_ROOT / "upgrade.sh")
         bash = {
@@ -252,6 +276,10 @@ def upgrade(tmp_path: Path, compose_services, compose_required_env) -> Run:
                 "FAKE_AUDIT_CHANGE": "yes" if changed_capability else "no",
                 "FAKE_STOP_FAIL": "yes" if stop_failure else "no",
                 "FAKE_RESTORE_FAIL": "yes" if restore_failure else "no",
+                "FAKE_RENAME_FAIL": "yes" if rename_failure else "no",
+                "FAKE_PG_DOWN": "yes" if postgres_down else "no",
+                "FAKE_SCHEMA_MOVED": "yes" if schema_moved else "no",
+                "FAKE_UP_FAIL": "yes" if up_failure else "no",
             },
             check=False,
         )
@@ -267,6 +295,7 @@ def upgrade(tmp_path: Path, compose_services, compose_required_env) -> Run:
             "curl": (fake / "curl").read_text(encoding="utf-8").splitlines(),
             "env": env_after,
             "restored": (fake / "restored").read_text(encoding="utf-8"),
+            "renamed": (fake / "renamed").read_text(encoding="utf-8"),
             "home": home,
             "bundle": bundle,
         }
@@ -558,10 +587,25 @@ def test_a_rollback_after_a_retry_restores_what_the_old_version_ran(upgrade: Run
 FAILED_UPGRADE = (*OFFLINE, "--health-timeout", "1")
 
 
-def _index(calls: list[str], *words: str, last: bool = False) -> int:
-    """Where the first (or last) docker call holding every word is; -1 if none is."""
-    found = [i for i, c in enumerate(calls) if all(w in c.split() for w in words)]
+def _index(calls: list[str], *words: str, last: bool = False, without: tuple[str, ...] = ()) -> int:
+    """Where the first (or last) docker call holding every word, and none of ``without``, is; -1 if none is."""
+    found = [
+        i
+        for i, c in enumerate(calls)
+        if all(w in c.split() for w in words) and not any(w in c.split() for w in without)
+    ]
     return (found[-1] if last else found[0]) if found else -1
+
+
+def _stack_up(calls: list[str], last: bool = False) -> int:
+    """The whole stack's `up -d`, not the one that starts postgres on its own."""
+    return _index(calls, "up", "-d", last=last, without=("postgres",))
+
+
+def _touched_the_database(calls: list[str]) -> bool:
+    return any(_index(calls, w) != -1 for w in ("dropdb", "createdb", "pg_restore")) or any(
+        "kept=" in c for c in calls
+    )
 
 
 def test_a_failed_upgrade_restores_the_database_before_the_old_version_starts(upgrade: Run):
@@ -571,44 +615,92 @@ def test_a_failed_upgrade_restores_the_database_before_the_old_version_starts(up
     proc, r = upgrade(*FAILED_UPGRADE, loaded=EVERYTHING, healthy=False)
     assert proc.returncode == 4, proc.stderr
     calls = r["calls"]
+    rename = next((i for i, c in enumerate(calls) if "kept=" in c), -1)
     steps = [
-        _index(calls, "up", "-d"),
+        _index(calls, "pg_dump"),
+        _index(calls, "psql", "-XAt"),  # the snapshot's revisions
+        _stack_up(calls),
         _index(calls, "stop", "platform-storage-api"),
-        _index(calls, "dropdb", "--force"),
+        _index(calls, "pg_isready"),
+        _index(calls, "psql", "-XAt", last=True),  # the revisions now
+        rename,
         _index(calls, "createdb"),
-        _index(calls, "pg_restore"),
-        _index(calls, "up", "-d", last=True),
+        _index(calls, "pg_restore", "--single-transaction"),
+        _stack_up(calls, last=True),
     ]
     assert -1 not in steps and steps == sorted(steps), calls
-    assert steps[0] != steps[-1], "the old version was never started again"
-    assert "postgres" not in calls[steps[1]].split()
+    assert steps[2] != steps[-1], "the old version was never started again"
+    assert "postgres" not in calls[steps[3]].split()
+    assert _index(calls, "dropdb") == -1, "the migrated database must be kept, not dropped"
+    assert re.search(r"kept=\S+_rolled_back_\d{14}\b", calls[rename])
+    assert "ALTER DATABASE" in r["renamed"] and "pg_terminate_backend" in r["renamed"]
     assert r["restored"] == "dump", "pg_restore did not read the backup pg_dump wrote"
-    assert "back as it was before the upgrade" in proc.stderr
+    assert "back as the snapshot had it" in proc.stderr
+    assert re.search(r"What was written after the snapshot is in \S+_rolled_back_\d{14}", proc.stderr)
     assert "DB schema unchanged" not in proc.stderr
     assert r["env"]["CAURA_VERSION"] == FROM
+
+
+def test_a_database_nothing_migrated_is_left_with_its_writes(upgrade: Run):
+    # Restoring it would throw away what was written since the snapshot, for nothing.
+    proc, r = upgrade(*FAILED_UPGRADE, loaded=EVERYTHING, healthy=False, schema_moved=False)
+    assert proc.returncode == 4, proc.stderr
+    assert not _touched_the_database(r["calls"]), r["calls"]
+    assert _stack_up(r["calls"], last=True) > _index(r["calls"], "psql", "-XAt", last=True)
+    assert "Nothing had migrated the database" in proc.stderr
+
+
+@pytest.mark.parametrize("migrated", [True, False])
+def test_an_up_that_fails_restores_only_if_something_migrated(upgrade: Run, migrated: bool):
+    # `up -d` can fail after some of the new services have started and migrated.
+    proc, r = upgrade(*OFFLINE, loaded=EVERYTHING, up_failure=True, schema_moved=migrated)
+    assert proc.returncode == 4, proc.stderr
+    assert "cause: up_failed" in proc.stderr
+    assert (r["restored"] == "dump") is migrated
+    assert _touched_the_database(r["calls"]) is migrated
+
+
+def test_postgres_that_does_not_answer_leaves_the_database_untouched(upgrade: Run):
+    # `up -d` may have failed because of postgres itself.
+    proc, r = upgrade(*FAILED_UPGRADE, loaded=EVERYTHING, healthy=False, postgres_down=True)
+    assert proc.returncode == 5, proc.stderr
+    assert _index(r["calls"], "up", "-d", "postgres") != -1, "postgres was never started"
+    assert not _touched_the_database(r["calls"]), r["calls"]
+    assert _stack_up(r["calls"], last=True) == _stack_up(r["calls"]), "the old version was started"
+    assert "postgres is not accepting connections, so the database was left as it is" in proc.stderr
+    assert "pg_restore --single-transaction" in proc.stderr
+
+
+def test_a_failed_rename_leaves_the_database_untouched(upgrade: Run):
+    proc, r = upgrade(*FAILED_UPGRADE, loaded=EVERYTHING, healthy=False, rename_failure=True)
+    assert proc.returncode == 5, proc.stderr
+    assert _index(r["calls"], "createdb") == -1 and _index(r["calls"], "pg_restore") == -1
+    assert "Renaming the database aside ALSO failed" in proc.stderr
 
 
 def test_a_failed_restore_leaves_the_old_version_stopped_with_the_steps(upgrade: Run):
     proc, r = upgrade(*FAILED_UPGRADE, loaded=EVERYTHING, healthy=False, restore_failure=True)
     assert proc.returncode == 5, proc.stderr
-    assert _index(r["calls"], "up", "-d", last=True) < _index(r["calls"], "pg_restore")
-    assert "manual recovery needed" in proc.stderr
-    assert re.search(r"pg_restore -U memclaw -d memclaw < backups/pre-upgrade-\S+\.pgbin", proc.stderr)
+    assert _stack_up(r["calls"], last=True) < _index(r["calls"], "pg_restore")
+    assert "Restoring the backup ALSO failed" in proc.stderr
+    assert re.search(r"the database \S+ left is kept as \S+_rolled_back_\d{14}", proc.stderr)
+    assert re.search(r"pg_restore --single-transaction -U \S+ -d \S+ < backups/pre-upgrade-\S+\.pgbin", proc.stderr)
 
 
 def test_a_service_that_will_not_stop_keeps_the_database_untouched(upgrade: Run):
     # A service still running could migrate the restored database all over again.
     proc, r = upgrade(*FAILED_UPGRADE, loaded=EVERYTHING, healthy=False, stop_failure=True)
     assert proc.returncode == 5, proc.stderr
-    assert _index(r["calls"], "dropdb") == -1
-    assert _index(r["calls"], "up", "-d", last=True) < _index(r["calls"], "stop")
-    assert "manual recovery needed" in proc.stderr
+    assert not _touched_the_database(r["calls"]) and _index(r["calls"], "pg_isready") == -1
+    assert _stack_up(r["calls"], last=True) < _index(r["calls"], "stop")
+    assert "Stopping the services ALSO failed, so the database was left as it is" in proc.stderr
+    assert "Restoring" not in proc.stderr
 
 
 def test_without_a_backup_the_rollback_says_the_database_was_not_restored(upgrade: Run):
     proc, r = upgrade(*FAILED_UPGRADE, "--no-backup", loaded=EVERYTHING, healthy=False)
     assert proc.returncode == 4, proc.stderr
-    assert _index(r["calls"], "dropdb") == -1 and _index(r["calls"], "stop") == -1
+    assert not _touched_the_database(r["calls"]) and _index(r["calls"], "stop") == -1
     assert "No backup was taken (--no-backup)" in proc.stderr
 
 
@@ -620,7 +712,7 @@ def test_an_external_database_is_left_to_its_own_backup(upgrade: Run):
         extra_env={"POSTGRES_HOST": "db.internal.example"},
     )
     assert proc.returncode == 4, proc.stderr
-    assert _index(r["calls"], "dropdb") == -1 and _index(r["calls"], "stop") == -1
+    assert not _touched_the_database(r["calls"]) and _index(r["calls"], "stop") == -1
     assert "external (db.internal.example)" in proc.stderr
 
 
