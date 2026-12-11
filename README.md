@@ -17,9 +17,11 @@ license file issued by Caura.
 
 ## Quickstart (connected VM)
 
-The installer defaults to a pinned compatible release (`v2.15.0`). To pin
-another compatible service release, add `--version <release>`; see
-[admin audit transport](docs/admin-audit-transport.md).
+The installer defaults to a pinned compatible release (`v2.15.0`) on a fresh
+install. To pin another compatible service release, add `--version <release>`;
+see [admin audit transport](docs/admin-audit-transport.md). Rerunning it on a
+host that already has an install needs `--version`; `upgrade.sh --to` changes
+version.
 
 ```bash
 curl -sL https://onprem.caura.ai/install.sh | bash

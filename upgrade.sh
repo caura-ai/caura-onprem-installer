@@ -205,7 +205,7 @@ _check_admin_audit_transport() {
   if [ "$offline" = "true" ]; then
     image="memclaw-onprem/platform-admin:$version"  # legacy-name-floor: published offline alias retained for existing air-gap bundles
     docker image inspect "$image" >/dev/null 2>&1 \
-      || die "--offline: not loaded: $image. Load the paired release tarball with airgap-load.sh." 3
+      || die "--offline: not loaded: $image. Load that release's tarball with airgap-load.sh, or name the release you loaded: install.sh --version <release>, upgrade.sh --to <release>." 3
   else
     image="ghcr.io/caura-ai/caura-onprem-platform-admin:$version"
     if [ "$fetch" = "true" ]; then

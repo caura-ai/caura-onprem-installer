@@ -93,6 +93,11 @@ EMAIL_PROVIDER="${CAURA_EMAIL_PROVIDER:-$EMAIL_PROVIDER}"
 EMBEDDING_PROVIDER="${MEMCLAW_EMBEDDING_PROVIDER:-}"  # legacy-name-ok: dual-read of the old spelling, which rule 3 keeps working
 EMBEDDING_PROVIDER="${CAURA_EMBEDDING_PROVIDER:-$EMBEDDING_PROVIDER}"
 CAURA_VERSION="${CAURA_VERSION:-${MEMCLAW_VERSION:-}}"  # legacy-name-ok: dual-read of the old spelling, which rule 3 keeps working
+# The sudo re-exec hands this run's resolved values to the child through the
+# environment. A version that was only the built-in default must not arrive
+# there looking chosen: the child, as root, decides again whether this host
+# already has an install (see "Apply defaults").
+[ "${INSTALL_VERSION_DEFAULTED:-}" != true ] || CAURA_VERSION=""
 
 # TLS — four modes:
 #   "self-signed" (default!) — we generate a 10y RSA-2048 cert on first
@@ -167,7 +172,7 @@ _check_admin_audit_transport() {
   if [ "$offline" = "true" ]; then
     image="memclaw-onprem/platform-admin:$version"  # legacy-name-floor: published offline alias retained for existing air-gap bundles
     docker image inspect "$image" >/dev/null 2>&1 \
-      || die "--offline: not loaded: $image. Load the paired release tarball with airgap-load.sh." 3
+      || die "--offline: not loaded: $image. Load that release's tarball with airgap-load.sh, or name the release you loaded: install.sh --version <release>, upgrade.sh --to <release>." 3
   else
     image="ghcr.io/caura-ai/caura-onprem-platform-admin:$version"
     if [ "$fetch" = "true" ]; then
@@ -390,6 +395,17 @@ fi
 # pattern applied to the rest.
 _EMBEDDING_PROVIDER_CHOSEN="$EMBEDDING_PROVIDER"   # before the default lands
 CAURA_HOME="${CAURA_HOME:-/opt/memclaw}"  # legacy-name-floor: floor, and the install root default
+# The built-in version is for a fresh install. On a host that already has one
+# it would re-pin the stack, which can mean a downgrade onto a database a newer
+# release has migrated, so a rerun has to name its version.
+INSTALL_VERSION_DEFAULTED=false
+if [ -z "$CAURA_VERSION" ]; then
+  if [ -e "$CAURA_HOME/.env" ] || [ -L "$CAURA_HOME/.env" ]; then
+    die "$CAURA_HOME already has an install. To install it again, pass --version <the version its .env pins>; to change version, use upgrade.sh --to <version>. Nothing has been changed." 2
+  fi
+  INSTALL_VERSION_DEFAULTED=true
+fi
+export INSTALL_VERSION_DEFAULTED
 CAURA_VERSION="${CAURA_VERSION:-v2.15.0}"
 OFFLINE="${OFFLINE:-false}"
 SKIP_ADMIN="${SKIP_ADMIN:-false}"
@@ -907,7 +923,7 @@ stage_setup_token_file "$CAURA_HOME/setup-token"
 MEMCLAW_OPS_VERSION="${CAURA_OPS_VERSION:-${MEMCLAW_OPS_VERSION:-}}"  # legacy-name-ok: dual-read of the old spelling, which rule 3 keeps working
 cat > "$CAURA_HOME/.env" <<EOF
 # Rendered by install.sh $(date -u +%Y-%m-%dT%H:%M:%SZ). Do not edit while
-# the stack is running — rerun ./install.sh to regenerate.
+# the stack is running — rerun ./install.sh --version ${CAURA_VERSION} to regenerate.
 MEMCLAW_VERSION=${MEMCLAW_VERSION}
 # Image tag for the core-operations scheduler sidecar. Normally tracks the core
 # version; a separate knob so the sidecar can roll out on a release the core
