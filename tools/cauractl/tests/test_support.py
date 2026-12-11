@@ -37,7 +37,14 @@ def test_redact_strips_json_password_field():
 
 
 @pytest.mark.parametrize(
-    "key", ["jwt_secret", "SETUP_TOKEN", "GATEWAY_SHARED_SECRET", "TOTP_STORAGE_TOKEN"]
+    "key",
+    [
+        "jwt_secret",
+        "SETUP_TOKEN",
+        "GATEWAY_SHARED_SECRET",
+        "TOTP_STORAGE_TOKEN",
+        "TOTP_ENCRYPTION_KEYS__1",
+    ],
 )
 def test_redact_preserves_pretty_json_structure(key):
     blob = json.dumps(
@@ -84,6 +91,7 @@ def test_redact_strips_env_lines():
         b"POSTGRES_PASSWORD=pg-pw\n"
         b"OPENAI_API_KEY=sk-something\n"
         b"TOTP_STORAGE_TOKEN=caller-proof-5678\n"
+        b"TOTP_ENCRYPTION_KEY=seed-key-9012=\n"
         b"HOST=ok\n"
     )
     out = _redact(blob).decode()
@@ -91,6 +99,7 @@ def test_redact_strips_env_lines():
     assert "pg-pw" not in out
     assert "sk-something" not in out
     assert "caller-proof-5678" not in out
+    assert "seed-key-9012" not in out
     assert "FOO=keep" in out
     assert "HOST=ok" in out
     assert "JWT_SECRET=***" in out

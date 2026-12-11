@@ -82,6 +82,10 @@ services:
       JWT_SECRET: "${JWT_SECRET:?set JWT_SECRET in .env (32+ chars)}"
       # Sent to platform-storage-api as X-TOTP-Storage-Token; see its entry above.
       TOTP_STORAGE_TOKEN: "${TOTP_STORAGE_TOKEN:?install.sh or upgrade.sh generates this}"
+      # Key version 1 of the TOTP seed keyring; this service alone holds it.
+      # With the token set, startup encrypts plaintext seeds and refuses to
+      # start without a valid key.
+      TOTP_ENCRYPTION_KEYS__1: "${TOTP_ENCRYPTION_KEY:?install.sh or upgrade.sh generates this}"
       LICENSE_FILE: /etc/memclaw/license.key
       SETUP_TOKEN_FILE: /run/caura/setup-token
       EMAIL_PROVIDER: "${EMAIL_PROVIDER:-log}"
