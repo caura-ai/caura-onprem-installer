@@ -90,15 +90,10 @@ case "${1:-}" in
       *psql*)
         sql=$(cat)
         case "$sql" in
-          *alembic_version*)
-            # The first read is the snapshot's; later ones see the migration.
-            printf x >>"$FAKE/marks"
-            if [ "$(wc -c <"$FAKE/marks")" -gt 1 ] && [ "${FAKE_SCHEMA_MOVED:-yes}" = yes ]; then
-              echo 'public.alembic_version|082'
-            else
-              echo 'public.alembic_version|061'
-            fi ;;
-          *RENAME*) printf '%s' "$sql" >"$FAKE/renamed"; [ "${FAKE_RENAME_FAIL:-no}" != yes ] || exit 3 ;;
+          # Migration revisions never move here, as when a new service changed
+          # data without a migration: a rollback must restore regardless.
+          *alembic_version*) echo 'public.alembic_version|061' ;;
+          *) printf '%s' "$sql" >"$FAKE/renamed"; [ "${FAKE_RENAME_FAIL:-no}" != yes ] || exit 3 ;;
         esac ;;
       *) printf 'dump' ;;
     esac ;;
@@ -223,7 +218,6 @@ def upgrade(tmp_path: Path, compose_services, compose_required_env) -> Run:
         restore_failure: bool = False,
         rename_failure: bool = False,
         postgres_down: bool = False,
-        schema_moved: bool = True,
         up_failure: bool = False,
     ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
         if existing_auth_limiter:
@@ -245,7 +239,7 @@ def upgrade(tmp_path: Path, compose_services, compose_required_env) -> Run:
         (fake / "loaded").write_text(
             "".join(f"{i}\n" for i in (loaded or [])), encoding="utf-8"
         )
-        for log in ("calls", "curl", "restored", "renamed", "marks"):
+        for log in ("calls", "curl", "restored", "renamed"):
             (fake / log).write_text("", encoding="utf-8")
         script = str(REPO_ROOT / "upgrade.sh")
         bash = {
@@ -278,7 +272,6 @@ def upgrade(tmp_path: Path, compose_services, compose_required_env) -> Run:
                 "FAKE_RESTORE_FAIL": "yes" if restore_failure else "no",
                 "FAKE_RENAME_FAIL": "yes" if rename_failure else "no",
                 "FAKE_PG_DOWN": "yes" if postgres_down else "no",
-                "FAKE_SCHEMA_MOVED": "yes" if schema_moved else "no",
                 "FAKE_UP_FAIL": "yes" if up_failure else "no",
             },
             check=False,
@@ -618,19 +611,17 @@ def test_a_failed_upgrade_restores_the_database_before_the_old_version_starts(up
     rename = next((i for i, c in enumerate(calls) if "kept=" in c), -1)
     steps = [
         _index(calls, "pg_dump"),
-        _index(calls, "psql", "-XAt"),  # the snapshot's revisions
         _stack_up(calls),
         _index(calls, "stop", "platform-storage-api"),
         _index(calls, "pg_isready"),
-        _index(calls, "psql", "-XAt", last=True),  # the revisions now
         rename,
         _index(calls, "createdb"),
         _index(calls, "pg_restore", "--single-transaction"),
         _stack_up(calls, last=True),
     ]
     assert -1 not in steps and steps == sorted(steps), calls
-    assert steps[2] != steps[-1], "the old version was never started again"
-    assert "postgres" not in calls[steps[3]].split()
+    assert steps[1] != steps[-1], "the old version was never started again"
+    assert "postgres" not in calls[steps[2]].split()
     assert _index(calls, "dropdb") == -1, "the migrated database must be kept, not dropped"
     assert re.search(r"kept=\S+_rolled_back_\d{14}\b", calls[rename])
     assert "ALTER DATABASE" in r["renamed"] and "pg_terminate_backend" in r["renamed"]
@@ -641,23 +632,16 @@ def test_a_failed_upgrade_restores_the_database_before_the_old_version_starts(up
     assert r["env"]["CAURA_VERSION"] == FROM
 
 
-def test_a_database_nothing_migrated_is_left_with_its_writes(upgrade: Run):
-    # Restoring it would throw away what was written since the snapshot, for nothing.
-    proc, r = upgrade(*FAILED_UPGRADE, loaded=EVERYTHING, healthy=False, schema_moved=False)
-    assert proc.returncode == 4, proc.stderr
-    assert not _touched_the_database(r["calls"]), r["calls"]
-    assert _stack_up(r["calls"], last=True) > _index(r["calls"], "psql", "-XAt", last=True)
-    assert "Nothing had migrated the database" in proc.stderr
-
-
-@pytest.mark.parametrize("migrated", [True, False])
-def test_an_up_that_fails_restores_only_if_something_migrated(upgrade: Run, migrated: bool):
-    # `up -d` can fail after some of the new services have started and migrated.
-    proc, r = upgrade(*OFFLINE, loaded=EVERYTHING, up_failure=True, schema_moved=migrated)
+def test_an_up_that_fails_restores_the_snapshot_too(upgrade: Run):
+    # `up -d` can fail after some of the new services have started. They may
+    # have migrated the database, or changed data without a migration, as
+    # platform-auth-api does when it encrypts TOTP seeds; the old version may
+    # not run on either.
+    proc, r = upgrade(*OFFLINE, loaded=EVERYTHING, up_failure=True)
     assert proc.returncode == 4, proc.stderr
     assert "cause: up_failed" in proc.stderr
-    assert (r["restored"] == "dump") is migrated
-    assert _touched_the_database(r["calls"]) is migrated
+    assert r["restored"] == "dump"
+    assert _index(r["calls"], "pg_restore") < _stack_up(r["calls"], last=True)
 
 
 def test_postgres_that_does_not_answer_leaves_the_database_untouched(upgrade: Run):
