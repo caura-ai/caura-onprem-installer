@@ -94,8 +94,12 @@ curl -fsSL https://onprem.caura.ai/upgrade.sh | sudo bash -s -- --to v1.1.0
 `upgrade.sh` takes a database snapshot first (`--no-backup` skips it), records
 the version it is leaving so a rollback is one command, refreshes the bundle,
 pulls the images, rebuilds the gateway and waits for health checks, rolling
-back on its own if they fail. `--dry-run` shows the plan without changing
-anything.
+back on its own if they fail. That rollback stops the stack, restores the
+snapshot into the database (the new version will have migrated it, and the old
+one will not run on it) and starts the old version; anything written after the
+snapshot is gone. With `--no-backup`, or an external database, which the
+snapshot does not cover, it restores nothing and says so. `--dry-run` shows the
+plan without changing anything.
 
 ### Manual alternative
 
@@ -171,9 +175,9 @@ The stack runs the images you loaded (the air-gap overlay, as `install.sh
 --offline` chose). And instead of pulling, the script checks that every image
 the new version needs is loaded, including the one the gateway is built from;
 if one is missing, it names it and stops before anything restarts. The rest is
-as connected: a database snapshot first, the two shared secrets newer
-versions need added to `.env` if missing, the gateway rebuilt from the new
-`nginx/`, and a health wait that rolls back on failure.
+as connected: a database snapshot first, the shared secrets newer versions
+need added to `.env` if missing, the gateway rebuilt from the new `nginx/`, and
+a health wait that, on failure, restores the snapshot and rolls back.
 
 The gateway's base image is in tarballs from the release after v2.13.0; for an
 older one, see [the gateway's base image](install-airgap.md#the-gateways-base-image).
