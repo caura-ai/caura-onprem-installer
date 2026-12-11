@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import fnmatch
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -82,7 +83,12 @@ shift
 while [ "${1:-}" = -f ]; do shift 2; done
 case "${1:-}" in
   config) exec "$REAL_DOCKER" "${args[@]}" ;;
-  exec) printf 'dump' ;;
+  exec)
+    case "$*" in
+      *pg_restore*) cat >"$FAKE/restored"; [ "${FAKE_RESTORE_FAIL:-no}" != yes ] || exit 1 ;;
+      *) printf 'dump' ;;
+    esac ;;
+  stop) [ "${FAKE_STOP_FAIL:-no}" != yes ] || exit 1 ;;
   pull) [ "${FAKE_PULL:-}" = ok ] || exit 1 ;;
   ps) printf '{"State":"running","Health":"%s"}\n' "${FAKE_HEALTH:-healthy}" ;;
 esac
@@ -193,6 +199,8 @@ def upgrade(tmp_path: Path, compose_services, compose_required_env) -> Run:
         unreadable_env: bool = False,
         docker_unreachable: bool = False,
         symlink_env: bool = False,
+        stop_failure: bool = False,
+        restore_failure: bool = False,
     ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
         if existing_auth_limiter:
             # Pre-refresh snapshot must recognize a limiter already in use.
@@ -213,7 +221,7 @@ def upgrade(tmp_path: Path, compose_services, compose_required_env) -> Run:
         (fake / "loaded").write_text(
             "".join(f"{i}\n" for i in (loaded or [])), encoding="utf-8"
         )
-        for log in ("calls", "curl"):
+        for log in ("calls", "curl", "restored"):
             (fake / log).write_text("", encoding="utf-8")
         script = str(REPO_ROOT / "upgrade.sh")
         bash = {
@@ -242,6 +250,8 @@ def upgrade(tmp_path: Path, compose_services, compose_required_env) -> Run:
                 **({} if healthy else {"FAKE_HEALTH": "unhealthy"}),
                 "FAKE_AUDIT_CAPABILITY": "yes" if audit_capability else "no",
                 "FAKE_AUDIT_CHANGE": "yes" if changed_capability else "no",
+                "FAKE_STOP_FAIL": "yes" if stop_failure else "no",
+                "FAKE_RESTORE_FAIL": "yes" if restore_failure else "no",
             },
             check=False,
         )
@@ -256,6 +266,7 @@ def upgrade(tmp_path: Path, compose_services, compose_required_env) -> Run:
             "calls": (fake / "calls").read_text(encoding="utf-8").splitlines(),
             "curl": (fake / "curl").read_text(encoding="utf-8").splitlines(),
             "env": env_after,
+            "restored": (fake / "restored").read_text(encoding="utf-8"),
             "home": home,
             "bundle": bundle,
         }
@@ -542,6 +553,75 @@ def test_a_rollback_after_a_retry_restores_what_the_old_version_ran(upgrade: Run
     assert proc.returncode == 4, proc.stderr
     assert AUGUST in (r["home"] / "docker-compose.yml").read_text(encoding="utf-8")
     assert r["env"]["CAURA_VERSION"] == FROM
+
+
+FAILED_UPGRADE = (*OFFLINE, "--health-timeout", "1")
+
+
+def _index(calls: list[str], *words: str, last: bool = False) -> int:
+    """Where the first (or last) docker call holding every word is; -1 if none is."""
+    found = [i for i, c in enumerate(calls) if all(w in c.split() for w in words)]
+    return (found[-1] if last else found[0]) if found else -1
+
+
+def test_a_failed_upgrade_restores_the_database_before_the_old_version_starts(upgrade: Run):
+    # The new services migrate the database as they start, and the old ones will
+    # not run on it: rolling v2.15.0-rc1 back to v2.13.0 without this left
+    # platform-storage-api unhealthy and the whole stack down.
+    proc, r = upgrade(*FAILED_UPGRADE, loaded=EVERYTHING, healthy=False)
+    assert proc.returncode == 4, proc.stderr
+    calls = r["calls"]
+    steps = [
+        _index(calls, "up", "-d"),
+        _index(calls, "stop", "platform-storage-api"),
+        _index(calls, "dropdb", "--force"),
+        _index(calls, "createdb"),
+        _index(calls, "pg_restore"),
+        _index(calls, "up", "-d", last=True),
+    ]
+    assert -1 not in steps and steps == sorted(steps), calls
+    assert steps[0] != steps[-1], "the old version was never started again"
+    assert "postgres" not in calls[steps[1]].split()
+    assert r["restored"] == "dump", "pg_restore did not read the backup pg_dump wrote"
+    assert "back as it was before the upgrade" in proc.stderr
+    assert "DB schema unchanged" not in proc.stderr
+    assert r["env"]["CAURA_VERSION"] == FROM
+
+
+def test_a_failed_restore_leaves_the_old_version_stopped_with_the_steps(upgrade: Run):
+    proc, r = upgrade(*FAILED_UPGRADE, loaded=EVERYTHING, healthy=False, restore_failure=True)
+    assert proc.returncode == 5, proc.stderr
+    assert _index(r["calls"], "up", "-d", last=True) < _index(r["calls"], "pg_restore")
+    assert "manual recovery needed" in proc.stderr
+    assert re.search(r"pg_restore -U memclaw -d memclaw < backups/pre-upgrade-\S+\.pgbin", proc.stderr)
+
+
+def test_a_service_that_will_not_stop_keeps_the_database_untouched(upgrade: Run):
+    # A service still running could migrate the restored database all over again.
+    proc, r = upgrade(*FAILED_UPGRADE, loaded=EVERYTHING, healthy=False, stop_failure=True)
+    assert proc.returncode == 5, proc.stderr
+    assert _index(r["calls"], "dropdb") == -1
+    assert _index(r["calls"], "up", "-d", last=True) < _index(r["calls"], "stop")
+    assert "manual recovery needed" in proc.stderr
+
+
+def test_without_a_backup_the_rollback_says_the_database_was_not_restored(upgrade: Run):
+    proc, r = upgrade(*FAILED_UPGRADE, "--no-backup", loaded=EVERYTHING, healthy=False)
+    assert proc.returncode == 4, proc.stderr
+    assert _index(r["calls"], "dropdb") == -1 and _index(r["calls"], "stop") == -1
+    assert "No backup was taken (--no-backup)" in proc.stderr
+
+
+def test_an_external_database_is_left_to_its_own_backup(upgrade: Run):
+    # upgrade.sh's backup is of the bundled postgres, which an external database
+    # does not use, so restoring it would put back nothing that matters.
+    proc, r = upgrade(
+        *FAILED_UPGRADE, loaded=EVERYTHING, healthy=False,
+        extra_env={"POSTGRES_HOST": "db.internal.example"},
+    )
+    assert proc.returncode == 4, proc.stderr
+    assert _index(r["calls"], "dropdb") == -1 and _index(r["calls"], "stop") == -1
+    assert "external (db.internal.example)" in proc.stderr
 
 
 def test_a_missing_gateway_base_is_named(upgrade: Run):
