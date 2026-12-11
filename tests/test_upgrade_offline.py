@@ -15,6 +15,7 @@ too, so a download offline is caught rather than attempted.
 
 from __future__ import annotations
 
+import base64
 import fnmatch
 import os
 import shutil
@@ -160,7 +161,13 @@ def upgrade(tmp_path: Path, compose_services, compose_required_env) -> Run:
     env_lines = {
         k: v
         for k, v in compose_required_env.items()
-        if k not in ("GATEWAY_SHARED_SECRET", "CORE_STORAGE_SHARED_SECRET", "TOTP_STORAGE_TOKEN")
+        if k
+        not in (
+            "GATEWAY_SHARED_SECRET",
+            "CORE_STORAGE_SHARED_SECRET",
+            "TOTP_STORAGE_TOKEN",
+            "TOTP_ENCRYPTION_KEY",
+        )
     }
     env_lines["CAURA_VERSION"] = FROM
 
@@ -297,6 +304,10 @@ def test_the_upgrade_brings_the_bundle_and_the_secrets_the_release_needs(
     assert r["env"].get("GATEWAY_SHARED_SECRET")
     # Without this no one can sign in with a password, and no .env before it has it.
     assert len(r["env"].get("TOTP_STORAGE_TOKEN", "")) >= 32
+    # And auth will not start with that token set unless it also has this key, which it
+    # decodes as padded base64 of 32 bytes.
+    key = r["env"].get("TOTP_ENCRYPTION_KEY", "")
+    assert len(base64.b64decode(key, altchars=b"-_", validate=True)) == 32, key
 
 
 @pytest.mark.parametrize("offline", [False, True], ids=["connected", "offline"])

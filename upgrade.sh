@@ -745,6 +745,19 @@ if [ -z "$(_env_key TOTP_STORAGE_TOKEN)" ]; then
   log "Generated TOTP_STORAGE_TOKEN (required for password sign-in after v2.14.0)."
 fi
 
+# TOTP_ENCRYPTION_KEY: wraps the TOTP seeds, read by platform-auth-api only.
+# With the token above set, auth encrypts any plaintext seeds at startup and
+# will not start without a valid key, so the two go together. Base64 of 32
+# bytes with its "=" padding, which auth requires. Same backfill rationale.
+if [ -z "$(_env_key TOTP_ENCRYPTION_KEY)" ]; then
+  _totp_key=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '\n')
+  if ! _rewrite_env_key TOTP_ENCRYPTION_KEY "$_totp_key"; then
+    echo "TOTP_ENCRYPTION_KEY=${_totp_key}" >> .env
+  fi
+  unset _totp_key
+  log "Generated TOTP_ENCRYPTION_KEY (platform-auth-api will not start without it after v2.14.0)."
+fi
+
 # ── Host setup proof for compatible forward upgrades ──────────────────────
 _setup_proof_pending=false
 if [ "$RECORDED_ROLLBACK" != "true" ] && grep -q 'SETUP_TOKEN_FILE:' docker-compose.yml; then

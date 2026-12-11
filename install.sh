@@ -578,13 +578,35 @@ GATEWAY_SHARED_SECRET="${GATEWAY_SHARED_SECRET:-}"
 CORE_STORAGE_SHARED_SECRET="${CORE_STORAGE_SHARED_SECRET:-}"
 [ -n "${CORE_STORAGE_SHARED_SECRET:-}" ] || CORE_STORAGE_SHARED_SECRET=$(random_hex 32)
 
-# Auth-only caller proof for the platform-auth-api -> platform-storage-api hop
-# (X-TOTP-Storage-Token). Storage refuses its audited auth routes without it
-# (sign-in, failed attempts, logout, password change and recovery, sign-up,
-# TOTP), so from the first release after v2.14.0 no one can sign in with a
-# password. 32+ chars required; 64 hex chars generated.
-TOTP_STORAGE_TOKEN="${TOTP_STORAGE_TOKEN:-}"
-[ -n "${TOTP_STORAGE_TOKEN:-}" ] || TOTP_STORAGE_TOKEN=$(random_hex 32)
+# platform-auth-api's two TOTP secrets. Without both, no one can sign in with a
+# password from the first release after v2.14.0.
+#
+# TOTP_STORAGE_TOKEN is auth's caller proof to platform-storage-api
+# (X-TOTP-Storage-Token). Storage refuses its audited auth routes without it:
+# sign-in, failed attempts, logout, password change and recovery, sign-up and
+# TOTP. Both services need it, at least 32 characters.
+#
+# TOTP_ENCRYPTION_KEY wraps the TOTP seeds, and only auth reads it. Once the
+# token is set, auth encrypts any plaintext seeds at startup and will not start
+# without a valid key. It is base64 of 32 bytes WITH its "=" padding: auth
+# rejects the 43-character unpadded form. Losing it locks out every user
+# enrolled in 2FA, so it is kept with the rest of .env.
+#
+# Each is generated unless the operator supplied one. A supplied value that the
+# services would refuse stops the install here, before any file is written.
+_prepare_totp_secrets() {
+  if [ -z "${TOTP_STORAGE_TOKEN:-}" ]; then
+    TOTP_STORAGE_TOKEN=$(random_hex 32)
+  elif [ "${#TOTP_STORAGE_TOKEN}" -lt 32 ]; then
+    die "TOTP_STORAGE_TOKEN must be at least 32 characters; this one has ${#TOTP_STORAGE_TOKEN}. Unset it to have one generated." 2
+  fi
+  if [ -z "${TOTP_ENCRYPTION_KEY:-}" ]; then
+    TOTP_ENCRYPTION_KEY=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '\n')
+  elif ! [[ "$TOTP_ENCRYPTION_KEY" =~ ^[A-Za-z0-9_+/-]{43}=$ ]]; then
+    die "TOTP_ENCRYPTION_KEY must be base64 of 32 bytes: 44 characters, the last one '='. Unset it to have one generated." 2
+  fi
+}
+_prepare_totp_secrets
 
 OPENAI_API_KEY=$(read_file "$OPENAI_API_KEY_FILE" || true)
 
@@ -915,6 +937,7 @@ SETTINGS_ENCRYPTION_KEY=${SETTINGS_ENCRYPTION_KEY}
 GATEWAY_SHARED_SECRET=${GATEWAY_SHARED_SECRET}
 CORE_STORAGE_SHARED_SECRET=${CORE_STORAGE_SHARED_SECRET}
 TOTP_STORAGE_TOKEN=${TOTP_STORAGE_TOKEN}
+TOTP_ENCRYPTION_KEY=${TOTP_ENCRYPTION_KEY}
 EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER}
 OPENAI_API_KEY=${OPENAI_API_KEY}
 EMAIL_PROVIDER=${EMAIL_PROVIDER}
