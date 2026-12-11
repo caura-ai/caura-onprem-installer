@@ -30,8 +30,8 @@
 #   8. Rebuild gateway (local build).
 #   9. Rolling `compose up -d`.
 #  10. Poll healthchecks with a timeout. On failure: auto-rollback (restore
-#      previous image version, `compose up -d`), report which service
-#      broke, exit non-zero.
+#      the step 4 snapshot into the database, previous image version,
+#      `compose up -d`), report which service broke, exit non-zero.
 #
 # Exit codes:
 #   0  success
@@ -610,9 +610,31 @@ _rollback_pre_up() {
 }
 
 _rollback() {
-  # Full rollback: flip .env, up -d on old tag, best-effort restore backup.
-  local why="$1"
+  # Full rollback: stop, flip .env and the compose files, restore the database
+  # from the backup, up -d on the old tag.
+  #
+  # The database has to go back too. Each new service migrates it when it
+  # starts, and an older service will not run on a newer schema: rolling
+  # v2.15.0-rc1 back to v2.13.0 left platform-storage-api unhealthy on the
+  # migrated database, `up -d` failed, and the stack stayed down.
+  local why="$1" restore="none" svcs
+  local pg_user="${POSTGRES_USER:-memclaw}" pg_db="${POSTGRES_DB:-memclaw}"  # as pg_dump above
+  local pg_host
+  pg_host=$(_env_key POSTGRES_HOST)
   warn "Rolling back to $FROM_VERSION (cause: $why)"
+  if [ -n "$pg_host" ] && [ "$pg_host" != "postgres" ]; then
+    restore="external"
+  elif [ -n "$BACKUP_PATH" ]; then
+    restore="backup"
+    # Every service but postgres stops first, while the compose files still
+    # name the new version's: a service only it has must stop too. Nothing may
+    # write to the database, or migrate it again, while it is replaced.
+    svcs=$(docker compose "${COMPOSE_FILES[@]}" config --services 2>/dev/null | grep -vxF postgres) \
+      || svcs=$(printf '%s\n' "${SERVICES[@]}")
+    log "Stopping every service but postgres to restore the database"
+    # shellcheck disable=SC2086  # one service name per word
+    docker compose "${COMPOSE_FILES[@]}" stop $svcs || restore="stop_failed"
+  fi
   _rewrite_env_key MEMCLAW_VERSION "$FROM_VERSION" || true  # legacy-name-ok: dual-read of the old spelling, which rule 3 keeps working
   _rewrite_env_key CAURA_VERSION "$FROM_VERSION" || true
   # Put back the compose files FROM_VERSION was actually running with. Must come
@@ -624,14 +646,39 @@ _rollback() {
       cp -a "$COMPOSE_SNAPSHOT/nginx/." nginx/
     fi
   fi
+  if [ "$restore" = "backup" ] || [ "$restore" = "stop_failed" ]; then
+    # Dropped and created again, not cleaned: pg_restore --clean drops only what
+    # the dump holds, so the tables the new version added would stay, for its
+    # next upgrade's migrations to trip over. Not attempted if a service could
+    # not be stopped: it could migrate the restored database again.
+    local pg=(docker compose "${COMPOSE_FILES[@]}" exec -T postgres)
+    [ "$restore" = "stop_failed" ] || log "Restoring the database from $BACKUP_PATH"
+    if [ "$restore" = "stop_failed" ] \
+       || ! { "${pg[@]}" dropdb --force --if-exists -U "$pg_user" "$pg_db" \
+              && "${pg[@]}" createdb -U "$pg_user" -O "$pg_user" "$pg_db" \
+              && "${pg[@]}" pg_restore -U "$pg_user" -d "$pg_db" <"$BACKUP_PATH"; }; then
+      warn "Restoring the database ALSO failed — manual recovery needed."
+      warn "Stop every service but postgres (${svcs//$'\n'/ }), then restore the backup taken before the upgrade, from $CAURA_HOME:"
+      warn "  ${pg[*]} dropdb --force --if-exists -U $pg_user $pg_db"
+      warn "  ${pg[*]} createdb -U $pg_user -O $pg_user $pg_db"
+      warn "  ${pg[*]} pg_restore -U $pg_user -d $pg_db < $BACKUP_PATH"
+      warn "  docker compose ${COMPOSE_FILES[*]} up -d"
+      exit 5
+    fi
+  fi
   if ! docker compose "${COMPOSE_FILES[@]}" up -d; then
     warn "compose up -d during rollback ALSO failed — manual recovery needed."
     warn "Backup (if taken): $CAURA_HOME/$BACKUP_PATH"
     exit 5
   fi
-  if [ -n "$BACKUP_PATH" ]; then
-    warn "DB schema unchanged (we didn't run migrations yet). Backup kept for safety at $CAURA_HOME/$BACKUP_PATH"
-  fi
+  case "$restore" in
+    backup)
+      warn "The database is back as it was before the upgrade; anything written to it since is gone. The backup is kept at $CAURA_HOME/$BACKUP_PATH" ;;
+    external)
+      warn "This install's database is external ($pg_host), and upgrade.sh neither backs it up nor restores it. If $FROM_VERSION does not come up healthy, restore it from your own backup taken before the upgrade." ;;
+    *)
+      warn "No backup was taken (--no-backup), so the database is as $TO_VERSION's services left it. If $FROM_VERSION does not come up healthy, restore your own backup taken before the upgrade." ;;
+  esac
   exit 4
 }
 
