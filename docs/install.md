@@ -32,7 +32,10 @@ installs see `install-airgap.md`.
 
 `CAURA_VERSION` in `.env` controls which image tag every service runs.
 The installer pins it to a specific release (`v2.15.0`) by default; pass
-`--version <compatible-release>` (or set a config version) to pin another.
+`--version <compatible-release>` (or set a config version) to pin another. The
+default applies to a fresh install only: rerunning the installer on a host that
+already has one stops unless you pass `--version`, so it cannot re-pin the
+stack. To change version, use `upgrade.sh --to <version>`.
 Whatever the version, the installer checks the target images'
 [capabilities](admin-audit-transport.md) and refuses an incompatible release
 before any file changes. Keep it pinned to a release tag rather than `latest`

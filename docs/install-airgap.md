@@ -17,7 +17,9 @@ image needed (Caura services + upstream bases: Postgres/pgvector, Redis, and gat
 > `503 Embedding service unavailable`.
 
 Set `CAURA_RELEASE_VERSION` to the compatible release loaded from the paired
-tarball; see [admin audit transport](admin-audit-transport.md).
+tarball; see [admin audit transport](admin-audit-transport.md). Pass it with
+`--version`: without it the installer uses its built-in default, `v2.15.0`, and
+stops before changing anything if that release's images are not loaded.
 
 ## Prerequisites
 

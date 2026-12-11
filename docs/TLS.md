@@ -18,7 +18,8 @@ pick one of the patterns below.
 
 Reinstalling **doesn't** regenerate an existing self-signed cert; it
 reuses what's at `$CAURA_HOME/tls/cert.pem` + `key.pem` so renewals
-are explicit (delete the files, rerun `install.sh --tls-self-signed`).
+are explicit (delete the files, then rerun
+`install.sh --tls-self-signed --version <version>` with the version `.env` pins).
 
 ---
 

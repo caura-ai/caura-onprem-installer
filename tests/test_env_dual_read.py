@@ -1408,6 +1408,15 @@ _ISOLATE = [
 
 def _resolve(tmp_path: Path, conf: str, var: str, *, env=None, flags=()) -> str:
     """Run the real Defaults -> flags -> config -> defaults chain."""
+    proc = _resolve_proc(tmp_path, conf, var, env=env, flags=flags)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout
+
+
+def _resolve_proc(
+    tmp_path: Path, conf: str, var: str, *, env=None, flags=()
+) -> subprocess.CompletedProcess[str]:
+    """The same chain, returning the process so a refusal can be asserted."""
     conf_path = tmp_path / "install.conf"
     conf_path.write_text(conf, encoding="utf-8")
     script = (
@@ -1420,12 +1429,10 @@ def _resolve(tmp_path: Path, conf: str, var: str, *, env=None, flags=()) -> str:
     )
     clean = {"PATH": os.environ["PATH"]}
     clean.update(env or {})
-    proc = subprocess.run(
+    return subprocess.run(
         ["bash", "-c", script, "_", "--config", str(conf_path), *flags],
         capture_output=True, text=True, env=clean, cwd=REPO_ROOT, check=False,
     )
-    assert proc.returncode == 0, proc.stderr
-    return proc.stdout
 
 
 @pytest.mark.parametrize(
@@ -1473,7 +1480,8 @@ def test_installer_rerun_preserves_saved_auth_tuning(tmp_path, key, var, saved, 
     else:
         content = "AUTH_RATE_LIMIT_RPS=100\nAUTH_RATE_LIMIT_BURST=200\n"
     (deployment / ".env").write_text(content)
-    env = {"CAURA_HOME": str(deployment)}
+    # A rerun names the version it runs, or install.sh refuses it.
+    env = {"CAURA_HOME": str(deployment), "CAURA_VERSION": "v2.15.0"}
     assert _resolve(tmp_path, "", var, env=env) == saved
     assert _resolve(tmp_path, f'{key} = "40"\n', var, env=env) == "40"
     assert _resolve(tmp_path, "", var, env={**env, var: "75"}) == "75"
@@ -1487,7 +1495,8 @@ def test_installer_never_executes_saved_auth_values(tmp_path):
         f'AUTH_RATE_LIMIT_RPS=\'$(touch "{marker}")\'\nAUTH_RATE_LIMIT_BURST=200\n'
     )
     with pytest.raises(AssertionError, match="must be an integer from 1 to 99999"):
-        _resolve(tmp_path, "", "AUTH_RATE_LIMIT_RPS", env={"CAURA_HOME": str(deployment)})
+        _resolve(tmp_path, "", "AUTH_RATE_LIMIT_RPS",
+                 env={"CAURA_HOME": str(deployment), "CAURA_VERSION": "v2.15.0"})
     assert not marker.exists()
 
 
@@ -1495,7 +1504,7 @@ def test_existing_pre_limiter_rerun_gets_conservative_defaults(tmp_path):
     deployment = tmp_path / "existing"
     deployment.mkdir()
     (deployment / ".env").write_text("UNRELATED_SETTING=retained\n")
-    env = {"CAURA_HOME": str(deployment)}
+    env = {"CAURA_HOME": str(deployment), "CAURA_VERSION": "v2.15.0"}
     assert _resolve(tmp_path, "", "AUTH_RATE_LIMIT_RPS", env=env) == "100"
     assert _resolve(tmp_path, "", "AUTH_RATE_LIMIT_BURST", env=env) == "200"
 
@@ -1505,7 +1514,7 @@ def test_auth_defaults_are_not_exported_before_sudo_handoff(tmp_path, explicit):
     deployment = tmp_path / "existing"
     deployment.mkdir()
     (deployment / ".env").write_text("AUTH_RATE_LIMIT_RPS=100\nAUTH_RATE_LIMIT_BURST=200\n")
-    env = {"PATH": os.environ["PATH"], "CAURA_HOME": str(deployment)}
+    env = {"PATH": os.environ["PATH"], "CAURA_HOME": str(deployment), "CAURA_VERSION": "v2.15.0"}
     if explicit:
         env.update(AUTH_RATE_LIMIT_RPS="75", AUTH_RATE_LIMIT_BURST="90")
     exports = _extract_block(
@@ -1583,6 +1592,60 @@ def test_the_shipped_default_still_lands_when_nothing_sets_the_key(tmp_path, key
         "CORE_ADMIN_API_KEY_FILE": "",
     }[var]
     assert _resolve(tmp_path, "hostname = \"x\"\n", var) == expected
+
+
+def _installed_home(tmp_path: Path) -> Path:
+    home = tmp_path / "installed"
+    home.mkdir(exist_ok=True)
+    (home / ".env").write_text("CAURA_VERSION=v2.16.0\n", encoding="utf-8")
+    return home
+
+
+def test_the_built_in_version_lands_on_a_fresh_install_and_says_so(tmp_path):
+    env = {"CAURA_HOME": str(tmp_path / "fresh")}
+    assert _resolve(tmp_path, "", "CAURA_VERSION", env=env) == "v2.15.0"
+    assert _resolve(tmp_path, "", "INSTALL_VERSION_DEFAULTED", env=env) == "true"
+
+
+def test_a_bare_rerun_on_an_existing_install_is_refused(tmp_path):
+    # The built-in version would re-pin the stack: a downgrade, here, onto a
+    # database v2.16.0 has already migrated.
+    proc = _resolve_proc(
+        tmp_path, "", "CAURA_VERSION", env={"CAURA_HOME": str(_installed_home(tmp_path))}
+    )
+    assert proc.returncode != 0, proc.stdout
+    assert "already has an install" in proc.stderr
+    assert "--version" in proc.stderr and "upgrade.sh --to" in proc.stderr
+
+
+@pytest.mark.parametrize("source", ["flag", "environment", "config"])
+def test_a_rerun_that_names_its_version_goes_ahead(tmp_path, source):
+    env = {"CAURA_HOME": str(_installed_home(tmp_path))}
+    conf = ""
+    flags: tuple[str, ...] = ()
+    if source == "flag":
+        flags = ("--version", "v2.16.0")
+    elif source == "environment":
+        env["CAURA_VERSION"] = "v2.16.0"
+    else:
+        conf = 'caura_version = "v2.16.0"\n'
+    assert _resolve(tmp_path, conf, "CAURA_VERSION", env=env, flags=flags) == "v2.16.0"
+    assert _resolve(tmp_path, conf, "INSTALL_VERSION_DEFAULTED", env=env, flags=flags) == "false"
+
+
+def test_the_sudo_child_does_not_take_the_parents_default_for_a_choice(tmp_path):
+    # As a user, the parent may not be able to see $CAURA_HOME/.env, so it
+    # applies the default and hands it over in the environment; the child, as
+    # root, must still refuse.
+    installed = str(_installed_home(tmp_path))
+    defaulted = {"CAURA_VERSION": "v2.15.0", "INSTALL_VERSION_DEFAULTED": "true"}
+    proc = _resolve_proc(tmp_path, "", "CAURA_VERSION", env={"CAURA_HOME": installed, **defaulted})
+    assert proc.returncode != 0 and "already has an install" in proc.stderr
+    fresh = {"CAURA_HOME": str(tmp_path / "fresh"), **defaulted}
+    assert _resolve(tmp_path, "", "CAURA_VERSION", env=fresh) == "v2.15.0"
+    # A version the parent was given stays given.
+    chosen = {"CAURA_VERSION": "v2.16.0", "INSTALL_VERSION_DEFAULTED": "false"}
+    assert _resolve(tmp_path, "", "CAURA_VERSION", env={"CAURA_HOME": installed, **chosen}) == "v2.16.0"
 
 
 # v2.11.18 is the first on-prem release the enterprise workflow dual-pushed under
